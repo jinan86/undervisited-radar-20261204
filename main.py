@@ -22,6 +22,13 @@ projected total (current visits + projected 30-day visits):
 * Fading spike: when the last three days average under 60% of the
   earlier peak, growth is capped at zero and the level is discounted
   20% -- a spike that already faded does not come back.
+* Transient spike guard: when the last two days average at least
+  2.5x the last seven days' mean, growth is capped at zero and the
+  level is discounted 20% -- a spike that has not held yet is not
+  extrapolated either.
+* Level bar: a game whose recent daily level is already above 1,500
+  is nearly always past its peak, so it is only listed when its
+  projected total reaches 150,000.
 * Staying power: the projection is scaled by the favorites share
   (favorites / visits) and the average session length, both with
   small, bounded exponents, and new launches (<= 5 days old) with
@@ -123,6 +130,14 @@ def project_total(visits, d, fav_ratio, session, age):
             # Already fading after a peak: no more growth, level cut.
             slope = min(slope, 0.0)
             fade = 0.8
+    if len(d) >= 7:
+        _last2 = sum(d[-2:]) / 2.0
+        _avg7 = sum(d[-7:]) / 7.0
+        if _avg7 > 0.0 and _last2 >= 2.5 * _avg7:
+            # Transient spike: the last two days exploded vs the week.
+            # Do not extrapolate growth from a spike that has not held.
+            slope = min(slope, 0.0)
+            fade = 0.8
     slope = max(-0.06, min(0.20, slope)) * 0.75
     g = 1.0 + slope
     total = 0.0
@@ -175,21 +190,21 @@ def forecast(snapshot):
         session = _num(g.get("avg_session_min"), 5.0)
         age = int(_num(g.get("days_since_release"), 30.0))
         total = project_total(visits, d, fav_ratio, session, age)
-        scored.append((total, gid))
+        scored.append((total, gid, recent_level(d)))
     scored.sort(key=lambda t: (-t[0], t[1]))
     drift = platform_drift(games)
-    main = [gid for total, gid in scored if total >= TARGET][:MAX_PICKS]
+    main = [gid for total, gid, lvl in scored if total >= TARGET and (lvl <= 1500.0 or total >= 150000.0)][:MAX_PICKS]
     if main:
         if len(main) < MAX_PICKS and drift > 0.05:
-            extra = [gid for total, gid in scored
-                     if NEAR <= total < TARGET]
+            extra = [gid for total, gid, lvl in scored
+                     if NEAR <= total < TARGET and (lvl <= 1500.0 or total >= 150000.0)]
             main = (main + extra)[:MAX_PICKS]
         return main
     # Nothing clears 100,000: a no-breakout week is likely. Answer
     # empty unless the platform is not clearly shrinking and the best
     # game is still near the bar.
     if drift >= -0.20 and scored and scored[0][0] >= NEAR:
-        return [gid for total, gid in scored if total >= 78000][:3]
+        return [gid for total, gid, lvl in scored if total >= 78000 and (lvl <= 1500.0 or total >= 150000.0)][:3]
     return []
 
 
